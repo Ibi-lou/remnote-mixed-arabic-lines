@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "regel-richting",
+  "name": "Mixed Arabic Lines",
+  "author": "Ibrahim Loukili",
+  "repoUrl": "https://github.com/Ibi-lou/remnote-mixed-arabic-lines",
+  "version": {
+    "major": 0,
+    "minor": 1,
+    "patch": 0
+  },
+  "theme": [],
+  "enableOnMobile": true,
+  "description": "Every line gets its own reading direction, so Arabic and Latin text mix cleanly in one document and in the flashcard queue. Bullets stay on the document side, lines in the other language get a soft background.",
+  "requestNative": false,
+  "requiredScopes": [
+    {
+      "type": "All",
+      "level": "Read"
+    }
+  ],
+  "unlisted": true
+}
