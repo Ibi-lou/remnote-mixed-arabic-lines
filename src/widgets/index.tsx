@@ -62,51 +62,95 @@ async function scanOpen(plugin: ReactRNPlugin) {
   }
 }
 
-async function textDir(plugin: ReactRNPlugin, rem: Rem) {
-  const front = rem.text?.length ? await plugin.richText.toString(rem.text) : '';
-  return firstStrong(front);
+// Temporary: a small status line on the card, so a screenshot shows what the plugin saw.
+const DEBUG = true;
+const BUILD = 'q3';
+let diag = 'start';
+let lastCardId: string | undefined;
+let lastQueueKey = '';
+
+async function currentCardRem(plugin: ReactRNPlugin): Promise<{ rem?: Rem; how: string }> {
+  let how = '';
+  try {
+    const card = await plugin.queue.getCurrentCard();
+    if (card) {
+      const rem = await card.getRem();
+      if (rem) return { rem, how: 'cur' };
+      how += 'cur:norem ';
+    } else how += 'cur:none ';
+  } catch (e) {
+    how += `cur:err(${String(e).slice(0, 40)}) `;
+  }
+  if (lastCardId) {
+    try {
+      const card = await plugin.card.findOne(lastCardId);
+      const rem = card ? await card.getRem() : undefined;
+      if (rem) return { rem, how: how + 'evt' };
+      how += 'evt:norem ';
+    } catch (e) {
+      how += `evt:err(${String(e).slice(0, 40)}) `;
+    }
+  } else how += 'evt:noid ';
+  return { how };
 }
 
 async function scanQueueCard(plugin: ReactRNPlugin) {
-  const card = await plugin.queue.getCurrentCard().catch(() => undefined);
-  const rem = card ? await card.getRem() : undefined;
+  const { rem, how } = await currentCardRem(plugin);
   if (!rem) {
     queueCard = undefined;
+    diag = how;
     return;
   }
-  if (queueCard && queueCard.remId === rem._id) return; // same card, nothing new
-  const kids = await rem.getChildrenRem().catch(() => [] as Rem[]);
-  // The queue shows the parents above the question as context.
-  const parents: Rem[] = [];
-  let p = await rem.getParentRem();
-  for (let i = 0; p && i < 8; i++) {
-    parents.push(p);
-    p = await p.getParentRem();
-  }
-  await remember(plugin, [rem, ...kids, ...parents]);
-
-  // Card side = language of the card's document title (nearest document above the card).
-  let docDir: Line['dir'] | undefined;
-  for (const r of [rem, ...parents]) {
-    if (await r.isDocument().catch(() => false)) {
-      docDir = await textDir(plugin, r);
-      if (docDir) break;
+  if (queueCard && lastQueueKey === rem._id) return; // same card, nothing new
+  try {
+    const kids = await rem.getChildrenRem().catch(() => [] as Rem[]);
+    // The queue shows the parents above the question as context.
+    const parents: Rem[] = [];
+    let p = await rem.getParentRem();
+    for (let i = 0; p && i < 8; i++) {
+      parents.push(p);
+      p = await p.getParentRem();
     }
+    await remember(plugin, [rem, ...kids, ...parents]);
+
+    // Card side = language of the card's document title (nearest document above the card).
+    let docDir: Line['dir'] | undefined;
+    let docHow = 'top';
+    for (const r of [rem, ...parents]) {
+      const isDoc = await r.isDocument().catch(() => false);
+      if (!isDoc) continue;
+      const front = r.text?.length ? await plugin.richText.toString(r.text) : '';
+      docDir = firstStrong(front);
+      if (docDir) {
+        docHow = 'doc';
+        break;
+      }
+    }
+    const chainRems = [rem, ...parents];
+    docDir ??= known.get(chainRems[chainRems.length - 1]._id)?.dir ?? known.get(rem._id)?.dir ?? 'rtl';
+    queueCard = {
+      remId: rem._id,
+      docDir,
+      chain: chainRems.map((r) => known.get(r._id)),
+      lines: kids.map((r) => known.get(r._id)).filter((l): l is Line => !!l),
+    };
+    lastQueueKey = rem._id;
+    diag = `${how} ${docDir}/${docHow} chain=${queueCard.chain.map((l) => l?.dir ?? '-').join(',')} kids=${kids.length}/${queueCard.lines.length}`;
+  } catch (e) {
+    queueCard = undefined;
+    diag = `${how} scan:err(${String(e).slice(0, 60)})`;
   }
-  const chainRems = [rem, ...parents];
-  docDir ??= known.get(chainRems[chainRems.length - 1]._id)?.dir ?? known.get(rem._id)?.dir ?? 'rtl';
-  queueCard = {
-    remId: rem._id,
-    docDir,
-    chain: chainRems.map((r) => known.get(r._id)),
-    lines: kids.map((r) => known.get(r._id)).filter((l): l is Line => !!l),
-  };
-  console.info('[Mixed Arabic Lines] queue card', rem._id, docDir, queueCard.chain.map((l) => l?.dir));
+}
+
+function debugCss() {
+  if (!DEBUG) return '';
+  const text = `MAL ${BUILD}: ${diag}`.replace(/[\\"\n]/g, ' ');
+  return `\n.beautiful-queue-card-content::before { content: "${text}"; order: 99; font: 9px/1.2 monospace; opacity: 0.55; direction: ltr; text-align: left; padding: 0 8px 4px; }`;
 }
 
 async function apply(plugin: ReactRNPlugin) {
   const mode = ((await plugin.settings.getSetting<string>(SETTING_MODE)) || 'c') as Mode;
-  const css = buildCss(known.values(), mode) + '\n\n' + buildQueueCss(queueCard, mode);
+  const css = buildCss(known.values(), mode) + '\n\n' + buildQueueCss(queueCard, mode) + debugCss();
   if (css === lastCss) return;
   lastCss = css;
   await plugin.app.registerCSS(CSS_ID, css);
@@ -183,10 +227,15 @@ async function onActivate(plugin: ReactRNPlugin) {
   // New or edited line: only the line you type in, quickly.
   plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => scanRecentSoon(plugin));
   plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => scanRecentSoon(plugin));
-  plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, () => soon(plugin, 'queue', 0));
+  plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, (data: { cardId?: string } | undefined) => {
+    if (data?.cardId) lastCardId = data.cardId;
+    soon(plugin, 'queue', 0);
+  });
   plugin.event.addListener(AppEvents.QueueEnter, LISTENER, () => soon(plugin, 'queue', 0));
   plugin.event.addListener(AppEvents.QueueExit, LISTENER, () => {
     queueCard = undefined;
+    lastCardId = undefined;
+    lastQueueKey = '';
     soon(plugin, 'css', 0);
   });
   plugin.event.addListener(AppEvents.SettingChanged, LISTENER, () => soon(plugin, 'css', 0));
