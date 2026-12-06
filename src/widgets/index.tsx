@@ -8,7 +8,7 @@ const MAX_PER_SCAN = 6000; // rems per open document, keeps huge folders cheap
 const MAX_KNOWN = 25000; // lines kept in memory over a session
 
 const known = new Map<string, Line>();
-let timer: ReturnType<typeof setTimeout> | undefined;
+const timers: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
 let lastCss = '';
 
 async function lineOf(plugin: ReactRNPlugin, rem: Rem): Promise<Line | undefined> {
@@ -82,12 +82,20 @@ async function apply(plugin: ReactRNPlugin) {
   await plugin.app.registerCSS(CSS_ID, css);
 }
 
-function soon(plugin: ReactRNPlugin, what: 'open' | 'queue' | 'css', ms: number) {
-  if (timer) clearTimeout(timer);
-  timer = setTimeout(async () => {
+async function scanFocused(plugin: ReactRNPlugin) {
+  const rem = await plugin.focus.getFocusedRem();
+  if (rem) await remember(plugin, [rem]);
+}
+
+// One timer per kind, so frequent edits never starve the document scan.
+function soon(plugin: ReactRNPlugin, what: 'open' | 'queue' | 'focus' | 'css', ms: number) {
+  const t = timers[what];
+  if (t) clearTimeout(t);
+  timers[what] = setTimeout(async () => {
     try {
       if (what === 'open') await scanOpen(plugin);
       if (what === 'queue') await scanQueueCard(plugin);
+      if (what === 'focus') await scanFocused(plugin);
       await apply(plugin);
     } catch (e) {
       console.error('[Mixed Arabic Lines]', e);
@@ -115,6 +123,9 @@ async function onActivate(plugin: ReactRNPlugin) {
   plugin.event.addListener(AppEvents.GlobalOpenRem, LISTENER, () => soon(plugin, 'open', 150));
   plugin.event.addListener(AppEvents.FocusedPaneChange, LISTENER, () => soon(plugin, 'open', 150));
   plugin.event.addListener(AppEvents.GlobalRemChanged, LISTENER, () => soon(plugin, 'open', 1200));
+  // New or edited line: only the line you type in, quickly.
+  plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => soon(plugin, 'focus', 400));
+  plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => soon(plugin, 'focus', 100));
   plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, () => soon(plugin, 'queue', 0));
   plugin.event.addListener(AppEvents.SettingChanged, LISTENER, () => soon(plugin, 'css', 0));
 
@@ -122,7 +133,7 @@ async function onActivate(plugin: ReactRNPlugin) {
 }
 
 async function onDeactivate(plugin: ReactRNPlugin) {
-  if (timer) clearTimeout(timer);
+  for (const t of Object.values(timers)) if (t) clearTimeout(t);
   await plugin.app.registerCSS(CSS_ID, '');
 }
 
