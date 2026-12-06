@@ -22,6 +22,7 @@ export interface Line {
   dir: Dir;
   heading: boolean;
   parentId?: string | null;
+  inHeadingBlock?: boolean;
 }
 
 const TEXT = '.rn-editor__rem__body__text';
@@ -57,9 +58,12 @@ export function buildCss(lines: Iterable<Line>, mode: Mode): string {
   const all = [...lines];
   const byId = new Map(all.map((l) => [l.id, l]));
   for (let l of all) {
-    // Inside a block that is already in this language (e.g. Arabic under an Arabic heading), only
-    // align the line: a stack of backgrounds would hide the hierarchy.
-    const inBlock = !!l.parentId && byId.get(l.parentId)?.dir === l.dir;
+    // Under a heading in this same language (e.g. Arabic under an Arabic heading) the whole block is
+    // that language: only align, a stack of backgrounds would hide the hierarchy. Under a normal
+    // line the background stays, so the rule is easy to predict.
+    const parent = l.parentId ? byId.get(l.parentId) : undefined;
+    const inBlock = !!parent && parent.dir === l.dir && (parent.heading || !!parent.inHeadingBlock);
+    l.inHeadingBlock = inBlock;
     if (inBlock) l = { ...l, heading: true };
     if (l.dir === 'ltr') (l.heading ? latInRtlHead : latInRtl).push(`.rtl ${rem(l.id)}`);
     else (l.heading ? arInLtrHead : arInLtr).push(`${rem(l.id)}:not(.rtl *)`);
