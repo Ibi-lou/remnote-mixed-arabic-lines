@@ -21,6 +21,7 @@ export interface Line {
   id: string;
   dir: Dir;
   heading: boolean;
+  parentId?: string | null;
 }
 
 const TEXT = '.rn-editor__rem__body__text';
@@ -47,12 +48,19 @@ const content = (r: string) => `${r} ${TEXT} > :last-child`;
  * The list number and bullet stay on the document side.
  */
 export function buildCss(lines: Iterable<Line>, mode: Mode): string {
+  // 'heading' below means: align to its own side, no background.
   if (mode === 'a') return BASE_CSS;
   const latInRtl: string[] = [];
   const latInRtlHead: string[] = [];
   const arInLtr: string[] = [];
   const arInLtrHead: string[] = [];
-  for (const l of lines) {
+  const all = [...lines];
+  const byId = new Map(all.map((l) => [l.id, l]));
+  for (let l of all) {
+    // Inside a block that is already in this language (e.g. Arabic under an Arabic heading), only
+    // align the line: a stack of backgrounds would hide the hierarchy.
+    const inBlock = !!l.parentId && byId.get(l.parentId)?.dir === l.dir;
+    if (inBlock) l = { ...l, heading: true };
     if (l.dir === 'ltr') (l.heading ? latInRtlHead : latInRtl).push(`.rtl ${rem(l.id)}`);
     else (l.heading ? arInLtrHead : arInLtr).push(`${rem(l.id)}:not(.rtl *)`);
   }

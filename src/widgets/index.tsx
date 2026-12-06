@@ -22,7 +22,7 @@ async function lineOf(plugin: ReactRNPlugin, rem: Rem): Promise<Line | undefined
   } catch {
     /* older SDK: no headings info */
   }
-  return { id: rem._id, dir, heading };
+  return { id: rem._id, dir, heading, parentId: rem.parent };
 }
 
 async function remember(plugin: ReactRNPlugin, rems: Rem[]) {
@@ -82,25 +82,37 @@ async function apply(plugin: ReactRNPlugin) {
   await plugin.app.registerCSS(CSS_ID, css);
 }
 
-let lastFocused: Rem | undefined;
+// Recently touched lines. RemNote hands a new or just-edited line's text to plugins with a small
+// delay, so these are checked a few times in a row instead of once.
+const recent: Rem[] = [];
+const RETRY_MS = [0, 250, 700, 1500, 3000];
+let retryTimers: ReturnType<typeof setTimeout>[] = [];
 
-/** The line you type in, plus the line you just left (Enter moves focus before the last edit lands). */
-async function scanFocused(plugin: ReactRNPlugin) {
+async function scanRecent(plugin: ReactRNPlugin) {
   const rem = await plugin.focus.getFocusedRem();
-  const rems = [rem, lastFocused].filter((r): r is Rem => !!r);
-  if (rem) lastFocused = rem;
-  if (rems.length) await remember(plugin, rems);
+  if (rem && !recent.some((r) => r._id === rem._id)) {
+    recent.unshift(rem);
+    recent.length = Math.min(recent.length, 6);
+  }
+  if (recent.length) await remember(plugin, recent);
+  await apply(plugin);
+}
+
+function scanRecentSoon(plugin: ReactRNPlugin) {
+  retryTimers.forEach(clearTimeout);
+  retryTimers = RETRY_MS.map((ms) =>
+    setTimeout(() => void scanRecent(plugin).catch((e) => console.error('[Mixed Arabic Lines]', e)), ms)
+  );
 }
 
 // One timer per kind, so frequent edits never starve the document scan.
-function soon(plugin: ReactRNPlugin, what: 'open' | 'queue' | 'focus' | 'css', ms: number) {
+function soon(plugin: ReactRNPlugin, what: 'open' | 'queue' | 'css', ms: number) {
   const t = timers[what];
   if (t) clearTimeout(t);
   timers[what] = setTimeout(async () => {
     try {
       if (what === 'open') await scanOpen(plugin);
       if (what === 'queue') await scanQueueCard(plugin);
-      if (what === 'focus') await scanFocused(plugin);
       await apply(plugin);
     } catch (e) {
       console.error('[Mixed Arabic Lines]', e);
@@ -129,8 +141,8 @@ async function onActivate(plugin: ReactRNPlugin) {
   plugin.event.addListener(AppEvents.FocusedPaneChange, LISTENER, () => soon(plugin, 'open', 150));
   plugin.event.addListener(AppEvents.GlobalRemChanged, LISTENER, () => soon(plugin, 'open', 1200));
   // New or edited line: only the line you type in, quickly.
-  plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => soon(plugin, 'focus', 120));
-  plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => soon(plugin, 'focus', 0));
+  plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => scanRecentSoon(plugin));
+  plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => scanRecentSoon(plugin));
   plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, () => soon(plugin, 'queue', 0));
   plugin.event.addListener(AppEvents.SettingChanged, LISTENER, () => soon(plugin, 'css', 0));
 
@@ -139,6 +151,7 @@ async function onActivate(plugin: ReactRNPlugin) {
 
 async function onDeactivate(plugin: ReactRNPlugin) {
   for (const t of Object.values(timers)) if (t) clearTimeout(t);
+  retryTimers.forEach(clearTimeout);
   await plugin.app.registerCSS(CSS_ID, '');
 }
 
