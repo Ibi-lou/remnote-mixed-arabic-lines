@@ -11,7 +11,8 @@ const known = new Map<string, Line>();
 let interval: ReturnType<typeof setInterval> | undefined;
 const timers: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
 let lastCss = '';
-let queueCard: QueueCard | undefined;
+let queueCard: (QueueCard & { remId: string }) | undefined;
+let queueInterval: ReturnType<typeof setInterval> | undefined;
 
 async function lineOf(plugin: ReactRNPlugin, rem: Rem): Promise<Line | undefined> {
   const front = rem.text?.length ? await plugin.richText.toString(rem.text) : '';
@@ -67,10 +68,13 @@ async function textDir(plugin: ReactRNPlugin, rem: Rem) {
 }
 
 async function scanQueueCard(plugin: ReactRNPlugin) {
-  const card = await plugin.queue.getCurrentCard();
-  if (!card) return;
-  const rem = await card.getRem();
-  if (!rem) return;
+  const card = await plugin.queue.getCurrentCard().catch(() => undefined);
+  const rem = card ? await card.getRem() : undefined;
+  if (!rem) {
+    queueCard = undefined;
+    return;
+  }
+  if (queueCard && queueCard.remId === rem._id) return; // same card, nothing new
   const kids = await rem.getChildrenRem().catch(() => [] as Rem[]);
   // The queue shows the parents above the question as context.
   const parents: Rem[] = [];
@@ -92,10 +96,12 @@ async function scanQueueCard(plugin: ReactRNPlugin) {
   const chainRems = [rem, ...parents];
   docDir ??= known.get(chainRems[chainRems.length - 1]._id)?.dir ?? known.get(rem._id)?.dir ?? 'rtl';
   queueCard = {
+    remId: rem._id,
     docDir,
     chain: chainRems.map((r) => known.get(r._id)),
     lines: kids.map((r) => known.get(r._id)).filter((l): l is Line => !!l),
   };
+  console.info('[Mixed Arabic Lines] queue card', rem._id, docDir, queueCard.chain.map((l) => l?.dir));
 }
 
 async function apply(plugin: ReactRNPlugin) {
@@ -178,6 +184,7 @@ async function onActivate(plugin: ReactRNPlugin) {
   plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => scanRecentSoon(plugin));
   plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => scanRecentSoon(plugin));
   plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, () => soon(plugin, 'queue', 0));
+  plugin.event.addListener(AppEvents.QueueEnter, LISTENER, () => soon(plugin, 'queue', 0));
   plugin.event.addListener(AppEvents.QueueExit, LISTENER, () => {
     queueCard = undefined;
     soon(plugin, 'css', 0);
@@ -187,12 +194,21 @@ async function onActivate(plugin: ReactRNPlugin) {
   soon(plugin, 'open', 300);
   // Safety net while editing: cheap, only the focused line and its siblings.
   interval = setInterval(() => void scanRecent(plugin).catch(() => undefined), 2000);
+  // The queue does not always announce its first card (e.g. after a reload), so also look every second.
+  queueInterval = setInterval(
+    () =>
+      void scanQueueCard(plugin)
+        .then(() => apply(plugin))
+        .catch((e) => console.error('[Mixed Arabic Lines]', e)),
+    1000
+  );
 }
 
 async function onDeactivate(plugin: ReactRNPlugin) {
   for (const t of Object.values(timers)) if (t) clearTimeout(t);
   retryTimers.forEach(clearTimeout);
   if (interval) clearInterval(interval);
+  if (queueInterval) clearInterval(queueInterval);
   await plugin.app.registerCSS(CSS_ID, '');
 }
 
