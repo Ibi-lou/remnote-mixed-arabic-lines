@@ -33,11 +33,18 @@ ${TEXT}, ${TEXT} > div, .rn-queue-rem ${TEXT}, .rn-question-rem {
 }
 `;
 
-const sel = (id: string) => `#fast-rem-${id.replace(/[^A-Za-z0-9_-]/g, '')}`;
+const esc = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '');
+// The rem container keeps data-rem-id while RemNote swaps the text for an editor on hover.
+const rem = (id: string) => `[data-rem-id="${esc(id)}"]`;
+// Descendant, not child: on hover RemNote wraps the text in an extra div. Child rems sit outside the container.
+const text = (r: string) => `${r} ${TEXT}`;
+const num = (r: string) => `${r} ${TEXT} > .rn-list-number-wrapper`;
+const content = (r: string) => `${r} ${TEXT} > :last-child`;
 
 /**
  * Option C: a line in the other language than its document aligns to its own side and gets a soft
  * background, a bit smaller, like a translation line. Headings only get their own side.
+ * The list number and bullet stay on the document side.
  */
 export function buildCss(lines: Iterable<Line>, mode: Mode): string {
   if (mode === 'a') return BASE_CSS;
@@ -46,19 +53,27 @@ export function buildCss(lines: Iterable<Line>, mode: Mode): string {
   const arInLtr: string[] = [];
   const arInLtrHead: string[] = [];
   for (const l of lines) {
-    if (l.dir === 'ltr') (l.heading ? latInRtlHead : latInRtl).push(`.rtl ${sel(l.id)}`);
-    else (l.heading ? arInLtrHead : arInLtr).push(`${sel(l.id)}:not(.rtl *)`);
+    if (l.dir === 'ltr') (l.heading ? latInRtlHead : latInRtl).push(`.rtl ${rem(l.id)}`);
+    else (l.heading ? arInLtrHead : arInLtr).push(`${rem(l.id)}:not(.rtl *)`);
   }
   const block = `
   border-radius: 6px;
   padding: 1px 8px;
-  margin-block: 1px;
   background: color-mix(in srgb, currentColor 7%, transparent);
   font-size: 0.94em;`;
   const out = [BASE_CSS, '/* Mixed Arabic Lines: option C */'];
-  if (latInRtl.length) out.push(`${latInRtl.join(',\n')} {\n  direction: ltr;\n  text-align: left;${block}\n  opacity: 0.85;\n}`);
-  if (latInRtlHead.length) out.push(`${latInRtlHead.join(',\n')} {\n  direction: ltr;\n  text-align: left;\n}`);
-  if (arInLtr.length) out.push(`${arInLtr.join(',\n')} {\n  direction: rtl;\n  text-align: right;${block}\n}`);
-  if (arInLtrHead.length) out.push(`${arInLtrHead.join(',\n')} {\n  direction: rtl;\n  text-align: right;\n}`);
+  const rule = (sels: string[], body: string) => {
+    if (sels.length) out.push(`${sels.join(',\n')} {${body}\n}`);
+  };
+  // RemNote sets an inline direction per rem from its content, which flips the list number to the
+  // other side. Keep the container and the number on the document side.
+  const rtlLines = [...latInRtl, ...latInRtlHead];
+  const ltrLines = [...arInLtr, ...arInLtrHead];
+  rule([...rtlLines.map(text), ...rtlLines.map(num)], '\n  direction: rtl !important;');
+  rule([...ltrLines.map(text), ...ltrLines.map(num)], '\n  direction: ltr !important;');
+  rule(latInRtl.map(content), `\n  direction: ltr;\n  text-align: left;${block}\n  opacity: 0.85;`);
+  rule(latInRtlHead.map(content), '\n  direction: ltr;\n  text-align: left;');
+  rule(arInLtr.map(content), `\n  direction: rtl;\n  text-align: right;${block}`);
+  rule(arInLtrHead.map(content), '\n  direction: rtl;\n  text-align: right;');
   return out.join('\n\n');
 }
