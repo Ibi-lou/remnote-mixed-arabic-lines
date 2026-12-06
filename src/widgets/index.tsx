@@ -8,6 +8,7 @@ const MAX_PER_SCAN = 6000; // rems per open document, keeps huge folders cheap
 const MAX_KNOWN = 25000; // lines kept in memory over a session
 
 const known = new Map<string, Line>();
+let interval: ReturnType<typeof setInterval> | undefined;
 const timers: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
 let lastCss = '';
 
@@ -84,17 +85,27 @@ async function apply(plugin: ReactRNPlugin) {
 
 // Recently touched lines. RemNote hands a new or just-edited line's text to plugins with a small
 // delay, so these are checked a few times in a row instead of once.
-const recent: Rem[] = [];
+const recent: string[] = []; // rem ids; Rem objects are snapshots, so always fetch fresh
 const RETRY_MS = [0, 250, 700, 1500, 3000];
 let retryTimers: ReturnType<typeof setTimeout>[] = [];
 
+/** The focused line, its siblings (new lines after Enter) and the lines you touched recently. */
 async function scanRecent(plugin: ReactRNPlugin) {
-  const rem = await plugin.focus.getFocusedRem();
-  if (rem && !recent.some((r) => r._id === rem._id)) {
-    recent.unshift(rem);
+  const focused = await plugin.focus.getFocusedRem();
+  if (focused && !recent.includes(focused._id)) {
+    recent.unshift(focused._id);
     recent.length = Math.min(recent.length, 6);
   }
-  if (recent.length) await remember(plugin, recent);
+  const rems: Rem[] = [];
+  for (const id of recent) {
+    const r = await plugin.rem.findOne(id);
+    if (r) rems.push(r);
+  }
+  if (focused?.parent) {
+    const parent = await plugin.rem.findOne(focused.parent);
+    if (parent) rems.push(parent, ...(await parent.getChildrenRem().catch(() => [] as Rem[])).slice(0, 200));
+  }
+  if (rems.length) await remember(plugin, rems);
   await apply(plugin);
 }
 
@@ -147,11 +158,14 @@ async function onActivate(plugin: ReactRNPlugin) {
   plugin.event.addListener(AppEvents.SettingChanged, LISTENER, () => soon(plugin, 'css', 0));
 
   soon(plugin, 'open', 300);
+  // Safety net while editing: cheap, only the focused line and its siblings.
+  interval = setInterval(() => void scanRecent(plugin).catch(() => undefined), 2000);
 }
 
 async function onDeactivate(plugin: ReactRNPlugin) {
   for (const t of Object.values(timers)) if (t) clearTimeout(t);
   retryTimers.forEach(clearTimeout);
+  if (interval) clearInterval(interval);
   await plugin.app.registerCSS(CSS_ID, '');
 }
 
