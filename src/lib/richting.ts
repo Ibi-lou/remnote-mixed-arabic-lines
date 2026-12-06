@@ -93,3 +93,85 @@ export function buildCss(lines: Iterable<Line>, mode: Mode): string {
   rule(arInLtrHead.map(content), '\n  direction: rtl;\n  text-align: right;');
   return out.join('\n\n');
 }
+
+// ---------------------------------------------------------------------------------------------
+// Flashcard queue. The card layout has no document class, so the plugin decides the card side
+// itself: the language of the card's document title. Only the current card gets rules.
+
+const Q = '.beautiful-queue-card-content';
+const QQ = Q + Q; // higher specificity than a Custom CSS rule on the same element
+
+/**
+ * The context lines above the question are nested `.indented-rem` blocks without rem ids. Level 0 is
+ * the question itself (`.rn-question-rem`), level 1 its parent, and so on outwards.
+ */
+const level = (k: number) =>
+  k === 0
+    ? `${Q} .indented-rem.rn-question-rem > .rn-queue-rem`
+    : `${Q} .indented-rem:has(${Array(k).fill('> .indented-rem').join(' ')}.rn-question-rem) > .rn-queue-rem`;
+
+/** RemNote's own left-to-right layout, for when Custom CSS turned every card right-to-left. */
+const QUEUE_LTR = `
+${QQ} { direction: ltr !important; }
+${QQ} .rn-rem-bullet { left: -14.5px !important; right: auto !important; }
+${QQ} .extra-card-detail__item { margin-left: 16px !important; margin-right: 0 !important; }
+${QQ} .queue-beautiful-descriptor-connector { left: -16px !important; right: auto !important; }
+${QQ} .queue-beautiful-descriptor-connector-dot { left: 1.5px !important; right: auto !important; }`;
+
+const QUEUE_RTL = `
+${QQ} { direction: rtl !important; }`;
+
+const BLOCK = `
+  border-radius: 6px;
+  padding: 1px 8px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-size: 0.94em;`;
+
+export interface QueueCard {
+  docDir: Dir;
+  /** The question and its parents, inner to outer, as shown above the answer. */
+  chain: (Line | undefined)[];
+  /** Lines with a rem id in the card (the answer list). */
+  lines: Line[];
+}
+
+export function buildQueueCss(card: QueueCard | undefined, mode: Mode): string {
+  if (!card) return '';
+  const { docDir } = card;
+  const out = ['/* Mixed Arabic Lines: flashcard queue */', docDir === 'ltr' ? QUEUE_LTR : QUEUE_RTL];
+  if (mode === 'a') return out.join('\n');
+  const other: Dir = docDir === 'rtl' ? 'ltr' : 'rtl';
+  const ownSide = other === 'ltr' ? 'left' : 'right';
+  const docSide = docDir === 'rtl' ? 'right' : 'left';
+
+  // Context lines: own side, the bullet stays on the card side.
+  card.chain.forEach((l, k) => {
+    if (!l || l.dir !== other) return;
+    const r = level(k);
+    out.push(`${r} { display: block; position: relative; text-align: ${ownSide}; }`);
+    out.push(`${r} > .rn-bullet-container { position: absolute; ${docSide}: 0; top: 0.75em; }`);
+    out.push(
+      `${r} > :not(.rn-bullet-container) .RichTextViewer { direction: ${other}; display: inline-block; max-width: 100%; box-sizing: border-box;${
+        l.heading ? '' : BLOCK + '\n  opacity: 0.85;'
+      } }`
+    );
+  });
+
+  // Answer lines carry their rem id, like in a document.
+  const byId = new Map(card.lines.map((l) => [l.id, l]));
+  const tint: string[] = [];
+  const align: string[] = [];
+  for (const l of card.lines) {
+    if (l.dir !== other) continue;
+    const parent = l.parentId ? byId.get(l.parentId) : undefined;
+    const r = `${Q} ${rem(l.id)}`;
+    (l.heading || (parent && parent.dir === l.dir && parent.heading) ? align : tint).push(r);
+  }
+  const all = [...tint, ...align];
+  if (all.length) {
+    out.push(`${[...all.map(text), ...all.map(num)].join(',\n')} {\n  direction: ${docDir} !important;\n}`);
+    out.push(`${all.map(content).join(',\n')} {\n  direction: ${other};\n  text-align: ${ownSide};\n}`);
+  }
+  if (tint.length) out.push(`${tint.map(content).join(',\n')} {${BLOCK}${other === 'ltr' ? '\n  opacity: 0.85;' : ''}\n}`);
+  return out.join('\n');
+}

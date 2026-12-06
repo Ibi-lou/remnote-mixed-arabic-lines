@@ -1,5 +1,5 @@
 import { AppEvents, declareIndexPlugin, type ReactRNPlugin, type PluginRem as Rem } from '@remnote/plugin-sdk';
-import { buildCss, firstStrong, type Line, type Mode } from '../lib/richting';
+import { buildCss, buildQueueCss, firstStrong, type Line, type Mode, type QueueCard } from '../lib/richting';
 
 const LISTENER = 'regel-richting';
 const CSS_ID = 'regel-richting';
@@ -11,6 +11,7 @@ const known = new Map<string, Line>();
 let interval: ReturnType<typeof setInterval> | undefined;
 const timers: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
 let lastCss = '';
+let queueCard: QueueCard | undefined;
 
 async function lineOf(plugin: ReactRNPlugin, rem: Rem): Promise<Line | undefined> {
   const front = rem.text?.length ? await plugin.richText.toString(rem.text) : '';
@@ -60,24 +61,46 @@ async function scanOpen(plugin: ReactRNPlugin) {
   }
 }
 
+async function textDir(plugin: ReactRNPlugin, rem: Rem) {
+  const front = rem.text?.length ? await plugin.richText.toString(rem.text) : '';
+  return firstStrong(front);
+}
+
 async function scanQueueCard(plugin: ReactRNPlugin) {
   const card = await plugin.queue.getCurrentCard();
   if (!card) return;
   const rem = await card.getRem();
   if (!rem) return;
-  const rems: Rem[] = [rem, ...(await rem.getChildrenRem().catch(() => [] as Rem[]))];
+  const kids = await rem.getChildrenRem().catch(() => [] as Rem[]);
   // The queue shows the parents above the question as context.
+  const parents: Rem[] = [];
   let p = await rem.getParentRem();
-  for (let i = 0; p && i < 6; i++) {
-    rems.push(p);
+  for (let i = 0; p && i < 8; i++) {
+    parents.push(p);
     p = await p.getParentRem();
   }
-  await remember(plugin, rems);
+  await remember(plugin, [rem, ...kids, ...parents]);
+
+  // Card side = language of the card's document title (nearest document above the card).
+  let docDir: Line['dir'] | undefined;
+  for (const r of [rem, ...parents]) {
+    if (await r.isDocument().catch(() => false)) {
+      docDir = await textDir(plugin, r);
+      if (docDir) break;
+    }
+  }
+  const chainRems = [rem, ...parents];
+  docDir ??= known.get(chainRems[chainRems.length - 1]._id)?.dir ?? known.get(rem._id)?.dir ?? 'rtl';
+  queueCard = {
+    docDir,
+    chain: chainRems.map((r) => known.get(r._id)),
+    lines: kids.map((r) => known.get(r._id)).filter((l): l is Line => !!l),
+  };
 }
 
 async function apply(plugin: ReactRNPlugin) {
   const mode = ((await plugin.settings.getSetting<string>(SETTING_MODE)) || 'c') as Mode;
-  const css = buildCss(known.values(), mode);
+  const css = buildCss(known.values(), mode) + '\n\n' + buildQueueCss(queueCard, mode);
   if (css === lastCss) return;
   lastCss = css;
   await plugin.app.registerCSS(CSS_ID, css);
@@ -155,6 +178,10 @@ async function onActivate(plugin: ReactRNPlugin) {
   plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => scanRecentSoon(plugin));
   plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => scanRecentSoon(plugin));
   plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, () => soon(plugin, 'queue', 0));
+  plugin.event.addListener(AppEvents.QueueExit, LISTENER, () => {
+    queueCard = undefined;
+    soon(plugin, 'css', 0);
+  });
   plugin.event.addListener(AppEvents.SettingChanged, LISTENER, () => soon(plugin, 'css', 0));
 
   soon(plugin, 'open', 300);
