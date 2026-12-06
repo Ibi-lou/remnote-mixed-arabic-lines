@@ -30,11 +30,15 @@ const TEXT = '.rn-editor__rem__body__text';
 /** Always on: every line picks its own reading direction. Alignment stays on the document side. */
 export const BASE_CSS = `
 /* Mixed Arabic Lines: base */
-${TEXT}, ${TEXT} > div, .rn-queue-rem ${TEXT}, .rn-question-rem {
+${TEXT}, ${TEXT} > div {
   unicode-bidi: plaintext;
 }
 `;
 
+// Only inside a document page. The queue and card previews have their own layout (and can carry an
+// .rtl class for a Dutch card), so there only the base rule applies.
+const DOC_RTL = '.rn-document.document--rtl';
+const DOC_LTR = '.rn-document.document--ltr';
 const esc = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '');
 // The rem container keeps data-rem-id while RemNote swaps the text for an editor on hover.
 const rem = (id: string) => `[data-rem-id="${esc(id)}"]`;
@@ -65,8 +69,8 @@ export function buildCss(lines: Iterable<Line>, mode: Mode): string {
     const inBlock = !!parent && parent.dir === l.dir && (parent.heading || !!parent.inHeadingBlock);
     l.inHeadingBlock = inBlock;
     if (inBlock) l = { ...l, heading: true };
-    if (l.dir === 'ltr') (l.heading ? latInRtlHead : latInRtl).push(`.rtl ${rem(l.id)}`);
-    else (l.heading ? arInLtrHead : arInLtr).push(`${rem(l.id)}:not(.rtl *)`);
+    if (l.dir === 'ltr') (l.heading ? latInRtlHead : latInRtl).push(`${DOC_RTL} ${rem(l.id)}`);
+    else (l.heading ? arInLtrHead : arInLtr).push(`${DOC_LTR} ${rem(l.id)}`);
   }
   const block = `
   border-radius: 6px;
