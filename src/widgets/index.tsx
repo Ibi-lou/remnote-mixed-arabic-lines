@@ -82,9 +82,14 @@ async function apply(plugin: ReactRNPlugin) {
   await plugin.app.registerCSS(CSS_ID, css);
 }
 
+let lastFocused: Rem | undefined;
+
+/** The line you type in, plus the line you just left (Enter moves focus before the last edit lands). */
 async function scanFocused(plugin: ReactRNPlugin) {
   const rem = await plugin.focus.getFocusedRem();
-  if (rem) await remember(plugin, [rem]);
+  const rems = [rem, lastFocused].filter((r): r is Rem => !!r);
+  if (rem) lastFocused = rem;
+  if (rems.length) await remember(plugin, rems);
 }
 
 // One timer per kind, so frequent edits never starve the document scan.
@@ -124,8 +129,8 @@ async function onActivate(plugin: ReactRNPlugin) {
   plugin.event.addListener(AppEvents.FocusedPaneChange, LISTENER, () => soon(plugin, 'open', 150));
   plugin.event.addListener(AppEvents.GlobalRemChanged, LISTENER, () => soon(plugin, 'open', 1200));
   // New or edited line: only the line you type in, quickly.
-  plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => soon(plugin, 'focus', 400));
-  plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => soon(plugin, 'focus', 100));
+  plugin.event.addListener(AppEvents.EditorTextEdited, LISTENER, () => soon(plugin, 'focus', 120));
+  plugin.event.addListener(AppEvents.FocusedRemChange, LISTENER, () => soon(plugin, 'focus', 0));
   plugin.event.addListener(AppEvents.QueueLoadCard, LISTENER, () => soon(plugin, 'queue', 0));
   plugin.event.addListener(AppEvents.SettingChanged, LISTENER, () => soon(plugin, 'css', 0));
 
