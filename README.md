@@ -12,11 +12,25 @@ Switch between the two under Settings, Plugins, Mixed Arabic Lines.
 
 The plugin runs sandboxed (no native DOM access), so it also works on mobile once published. It reads the rems of the open document and of the current flashcard, detects the first strong letter of each line (Arabic or Latin), and registers CSS for those lines. Lines it has not scanned yet still read in the right direction through `unicode-bidi: plaintext`.
 
+## Flashcard queue
+
+Each card takes the side of its document title: a card from a Latin-titled document is laid out left to right, a card from an Arabic-titled document right to left. Lines in the other language get the same soft background as in documents.
+
 ## Develop
 
 ```
 npm install
-npm run dev   # serves on http://localhost:8081 (8080 is New Cards Per Day)
+npm run dev   # serves on http://localhost:8081
 ```
 
 In RemNote: Settings, Plugins, Build, Develop from localhost, `http://localhost:8081`.
+
+## Build
+
+```
+npm run build   # creates PluginZip.zip
+```
+
+## License
+
+MIT
