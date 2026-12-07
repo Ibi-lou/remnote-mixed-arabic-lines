@@ -63,7 +63,7 @@ async function scanOpen(plugin: ReactRNPlugin) {
 }
 
 // Temporary: a small status line on the card, so a screenshot shows what the plugin saw.
-const DEBUG = true;
+const DEBUG = false;
 const BUILD = 'q4';
 let diag = 'start';
 let lastCardId: string | undefined;
