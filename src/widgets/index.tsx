@@ -64,29 +64,33 @@ async function scanOpen(plugin: ReactRNPlugin) {
 
 // Temporary: a small status line on the card, so a screenshot shows what the plugin saw.
 const DEBUG = true;
-const BUILD = 'q3';
+const BUILD = 'q4';
 let diag = 'start';
 let lastCardId: string | undefined;
 let lastQueueKey = '';
 
+/** card.getRem() can hand back a bare object without methods, so always fetch the rem by id. */
+async function remOfCard(plugin: ReactRNPlugin, card: unknown): Promise<Rem | undefined> {
+  const c = card as { remId?: string; getRem?: () => Promise<{ _id?: string } | undefined> } | undefined;
+  let id = c?.remId;
+  if (!id && typeof c?.getRem === 'function') id = (await c.getRem())?._id;
+  return id ? await plugin.rem.findOne(id) : undefined;
+}
+
 async function currentCardRem(plugin: ReactRNPlugin): Promise<{ rem?: Rem; how: string }> {
   let how = '';
   try {
-    const card = await plugin.queue.getCurrentCard();
-    if (card) {
-      const rem = await card.getRem();
-      if (rem) return { rem, how: 'cur' };
-      how += 'cur:norem ';
-    } else how += 'cur:none ';
+    const rem = await remOfCard(plugin, await plugin.queue.getCurrentCard());
+    if (rem) return { rem, how: 'cur' };
+    how += 'cur:none ';
   } catch (e) {
     how += `cur:err(${String(e).slice(0, 40)}) `;
   }
   if (lastCardId) {
     try {
-      const card = await plugin.card.findOne(lastCardId);
-      const rem = card ? await card.getRem() : undefined;
+      const rem = await remOfCard(plugin, await plugin.card.findOne(lastCardId));
       if (rem) return { rem, how: how + 'evt' };
-      how += 'evt:norem ';
+      how += 'evt:none ';
     } catch (e) {
       how += `evt:err(${String(e).slice(0, 40)}) `;
     }
